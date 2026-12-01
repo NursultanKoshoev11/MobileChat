@@ -412,7 +412,12 @@ jobs:
             build-artifacts/Koom-signed.ipa
             build-artifacts/Koom-signed.sha256.txt
           if-no-files-found: error
-          retention-days: 7
+          # The IPA itself lives in TestFlight; this copy is only for pulling
+          # the exact build of a recent run. Seven days of ~25 MB releases
+          # pushed the account's 500 MB artifact allowance over the edge, and
+          # the upload step runs before the TestFlight upload, so going over
+          # would fail the job and ship nothing.
+          retention-days: 2
 
       - name: Install Fastlane
         run: gem install fastlane --no-document
