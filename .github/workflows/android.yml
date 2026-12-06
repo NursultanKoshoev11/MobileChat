@@ -113,6 +113,42 @@ jobs:
             android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml \
             android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
 
+      # `flutter create` above writes Kotlin-DSL twins of the project's Gradle
+      # files next to them, and a second MainActivity under the --project-name
+      # package. The step before restores the project's own files but left the
+      # twins in place, so every release build ran with both sets present and
+      # Gradle itself said so: "Both build.gradle and build.gradle.kts exist,
+      # so build.gradle.kts is ignored. This is likely a mistake."
+      #
+      # It built correctly only because the Groovy files take precedence (and
+      # android.newDsl=false keeps it that way). The twins are the template:
+      # applicationId com.nursultankoshoev.koom and a release build type signed
+      # with the debug key. Nothing here checks the signature or the package, so
+      # if that precedence ever changed the pipeline would ship a debug-signed
+      # app under the wrong name and only Google Play would notice.
+      #
+      # Removing them makes the Groovy files the only ones Gradle can read.
+      - name: Drop the Gradle files flutter create generated
+        run: |
+          rm -f             android/settings.gradle.kts             android/build.gradle.kts             android/app/build.gradle.kts
+          rm -rf android/app/src/main/kotlin/com/nursultankoshoev/koom
+
+          missing=0
+          for f in android/settings.gradle android/build.gradle android/app/build.gradle; do
+            if [ ! -s "$f" ]; then
+              echo "::error::$f is missing; the project's Gradle configuration is what carries the release signing config and applicationId."
+              missing=1
+            fi
+          done
+          for f in android/settings.gradle.kts android/build.gradle.kts android/app/build.gradle.kts; do
+            if [ -e "$f" ]; then
+              echo "::error::$f is still present; Gradle would have two configurations to choose from."
+              missing=1
+            fi
+          done
+          [ "$missing" = "0" ] || exit 1
+          echo "Gradle configuration: Groovy files only, no generated twins."
+
       - name: Verify Firebase Android config
         env:
           GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
