@@ -3,7 +3,9 @@
 #   * each test user signs in once (fixed APP_REVIEW code, no SMS),
 #   * submits a group-creation request,
 #   * the seed-only platform admin approves it, so the user owns a group,
-#   * a few posts are added so the feed has content to explore.
+#   * a few posts are added so the feed has content to explore,
+#   * the journey account is invited to another group, so the notifications
+#     tab has a real pending invitation to show and accept.
 # Refuses to run against anything but a local backend.
 set -euo pipefail
 
@@ -47,7 +49,7 @@ login() { # phone code display_name -> access token
 admin_token="$(login "$ADMIN_PHONE" "$ADMIN_CODE" "CI Platform Admin")"
 echo "admin signed in"
 
-seed_user() { # phone display_name group_title -> prints group id
+seed_user() { # phone display_name group_title -> prints "<group id> <access token>"
   local phone="$1" name="$2" title="$3" token request_id group_id
   token="$(login "$phone" "$USER_CODE" "$name")"
   request_id="$(post /api/group-creation-requests "$token" "$(jq -nc --arg n "$name" --arg t "$title" '{
@@ -65,14 +67,28 @@ seed_user() { # phone display_name group_title -> prints group id
         title:("Seeded " + $m + " post"), body:"Seeded content for UI tests"}')" >/dev/null
   done
   echo "seeded $phone -> group $group_id ($title)" >&2
-  echo "$group_id"
+  echo "$group_id $token"
 }
 
-seed_user "${UI_TEST_JOURNEY_PHONE:-+996700000101}" "Maestro Journey" "Maestro QA Group" >/dev/null
+journey_phone="${UI_TEST_JOURNEY_PHONE:-+996700000101}"
+seed_user "$journey_phone" "Maestro Journey" "Maestro QA Group" >/dev/null
 # One account per Monkey round (see run-ui-tests.sh).
 n=0
+inviter_group=""
+inviter_token=""
 for phone in ${UI_TEST_MONKEY_PHONES:-+996700000102 +996700000103 +996700000104 +996700000105}; do
   n=$((n + 1))
-  seed_user "$phone" "Monkey $n" "Monkey QA Group $n" >/dev/null
+  read -r group_id token <<<"$(seed_user "$phone" "Monkey $n" "Monkey QA Group $n")"
+  if [ -z "$inviter_group" ]; then
+    inviter_group="$group_id"
+    inviter_token="$token"
+  fi
 done
+
+# The journey asserts this invitation on the notifications tab and accepts it,
+# which is the one notification path the app can show without FCM (the debug
+# APK the emulator runs has no Firebase config at all).
+post "/api/groups/$inviter_group/invite-user" "$inviter_token" \
+  "$(jq -nc --arg p "$journey_phone" '{phone:$p}')" >/dev/null
+echo "invited $journey_phone to group $inviter_group"
 echo "seed complete"

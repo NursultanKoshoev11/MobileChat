@@ -5,6 +5,8 @@ env:
   PHONE_LOCAL: "700000101"
   DISPLAY_NAME: "Maestro Journey"
   GROUP_TITLE: "Maestro QA Group"
+  # Group the seed invites the journey account to (ci/ui-tests/seed.sh).
+  INVITED_GROUP_TITLE: "Monkey QA Group 1"
 ---
 - launchApp:
     clearState: true
@@ -111,13 +113,35 @@ env:
     timeout: 20000
 - takeScreenshot: 11_notifications
 
+# The invitation the seed created. It is the one notification the app can show
+# end to end here: it travels over the API, not over FCM, and the debug APK the
+# emulator runs carries no Firebase config, so no push can ever arrive.
+- assertVisible: "(?s).*${INVITED_GROUP_TITLE}.*"
+- tapOn: "Принять"
+# The card leaves the list once the server accepted it.
+- extendedWaitUntil:
+    notVisible: "Принять"
+    timeout: 20000
+- takeScreenshot: 12_invitation_accepted
+# Let the confirmation snack go: it floats over the bottom navigation.
+- extendedWaitUntil:
+    notVisible: "(?s).*Приглашение принято.*"
+    timeout: 20000
+
+# Accepting it has to put the group in the user's own list.
+- tapOn: "(?s).*Группы.*"
+- extendedWaitUntil:
+    visible: "(?s).*${INVITED_GROUP_TITLE}.*"
+    timeout: 20000
+- takeScreenshot: 13_invited_group_joined
+
 # Profile tab of the bottom navigation.
 - tapOn: "(?s).*Профиль.*"
 - extendedWaitUntil:
     visible: "(?s).*Аккаунт.*"
     timeout: 15000
 - assertVisible: "(?s).*${DISPLAY_NAME}.*"
-- takeScreenshot: 12_profile
+- takeScreenshot: 14_profile
 
 # App settings, reached from the groups tab.
 - tapOn: "(?s).*Группы.*"
@@ -128,7 +152,7 @@ env:
 - extendedWaitUntil:
     visible: "(?s).*Тема.*"
     timeout: 15000
-- takeScreenshot: 13_settings
+- takeScreenshot: 15_settings
 - tapOn: "Закрыть"
 
 # Sign out, now an action near the bottom of the profile tab. The exact text
@@ -148,4 +172,4 @@ env:
     visible:
       id: auth_mobile_field
     timeout: 30000
-- takeScreenshot: 14_signed_out
+- takeScreenshot: 16_signed_out

@@ -183,6 +183,19 @@ class GroupsScreenState extends State<GroupsScreen> {
       widget.onShowNotificationsTab?.call();
       return;
     }
+    if (type == 'group_creation_request.created' ||
+        type == 'group_creation_request.reviewed') {
+      // A group creation request carries no group_id: the group does not exist
+      // yet, so there is no group screen to open. The request lives on its own
+      // screen, which is reached from this tab.
+      widget.onShowGroupsTab?.call();
+      final opensReviewQueue = type == 'group_creation_request.created' &&
+          canReviewGroupCreationRequests;
+      // "created" goes to the reviewers, so it opens the review queue;
+      // "reviewed" goes to the author, so it opens their own requests.
+      unawaited(opensReviewQueue ? openAdminRequests() : openGroupRequests());
+      return;
+    }
     if ((data['group_id']?.trim() ?? '').isNotEmpty) {
       // Group targets open a group screen from this tab, so show it first.
       widget.onShowGroupsTab?.call();

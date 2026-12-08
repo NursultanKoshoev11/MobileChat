@@ -299,6 +299,72 @@ jobs:
           fi
           echo "Verified AAB versionCode=$VERSION_CODE versionName=$VERSION_NAME via $MERGED_MANIFEST"
 
+      # This job rebuilds the Android project with `flutter create` and restores
+      # the project's own files on top, so what reaches Google Play is assembled
+      # here rather than committed. Notifications depend on four pieces of that
+      # assembly, and an app that lost any of them still builds, installs and
+      # runs - it just never shows a notification.
+      - name: Verify the release bundle can receive push notifications
+        run: |
+          # Several intermediates are called AndroidManifest.xml and only some
+          # carry the merged <application> node (compatible_screen_manifest,
+          # for one, holds nothing but the screen sizes).
+          MANIFEST=""
+          while IFS= read -r candidate; do
+            if grep -q '<application' "$candidate" \
+              && grep -q "android:versionCode=\"$VERSION_CODE\"" "$candidate"; then
+              MANIFEST="$candidate"
+              break
+            fi
+          done < <(find build/app/intermediates -type f -path '*release*' -name AndroidManifest.xml | sort)
+          if [ -z "$MANIFEST" ]; then
+            echo "::error::Could not find the merged release manifest to check the notification configuration."
+            find build/app/intermediates -type f -path '*release*' -name AndroidManifest.xml -print || true
+            exit 1
+          fi
+          echo "Checking $MANIFEST"
+
+          missing=0
+          need() { # pattern description
+            if grep -qF "$1" "$MANIFEST"; then
+              echo "ok: $2"
+            else
+              echo "::error::$2 is missing from the merged release manifest ($MANIFEST)."
+              missing=1
+            fi
+          }
+          need 'android.permission.POST_NOTIFICATIONS' 'POST_NOTIFICATIONS permission'
+          need 'com.google.firebase.messaging.default_notification_icon' 'default notification icon meta-data'
+          need 'com.google.firebase.messaging.default_notification_channel_id' 'default notification channel meta-data'
+          # Added by the FCM library through manifest merging; without it a push
+          # never reaches the app.
+          need 'com.google.firebase.messaging.FirebaseMessagingService' 'FirebaseMessagingService'
+
+          AAB_PATH="build/app/outputs/bundle/release/app-release.aab"
+          # The monochrome status-bar icon is referenced by name from Dart
+          # (flutter_local_notifications) as well as from the manifest, so
+          # resource shrinking dropping it would only show up at runtime.
+          if unzip -l "$AAB_PATH" | grep -qE 'res/.*ic_launcher_foreground'; then
+            if unzip -l "$AAB_PATH" | grep -qE 'res/.*ic_stat_koom'; then
+              echo "ok: notification status-bar icon is in the bundle"
+            else
+              echo "::error::ic_stat_koom is not in the bundle, so every notification would fail to render its icon."
+              missing=1
+            fi
+          else
+            echo "Resource names are not preserved in this bundle; skipping the icon-by-name check."
+          fi
+
+          # The Firebase project the app registers its token with.
+          if grep -qF '"project_id"' android/app/google-services.json; then
+            echo "ok: Firebase Android config is present for the build"
+          else
+            echo "::error::android/app/google-services.json has no project_id."
+            missing=1
+          fi
+          [ "$missing" = "0" ] || exit 1
+          echo "Release bundle carries the full notification configuration."
+
       - name: Prepare Google Play artifact
         run: |
           mkdir -p build-artifacts
