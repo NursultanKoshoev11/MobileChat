@@ -230,7 +230,7 @@ class PushNotificationService {
   }
 
   static void _emitOpenedData(Map<String, String> rawData) {
-    final data = _normalizeOpenedData(rawData);
+    final data = normalizeOpenedData(rawData);
     if (_openedDataController.hasListener) {
       _openedDataController.add(data);
     } else {
@@ -238,7 +238,10 @@ class PushNotificationService {
     }
   }
 
-  static Map<String, String> _normalizeOpenedData(
+  /// Maps a push payload onto the deep link the UI understands. Exposed so a
+  /// test can feed it the exact payloads the server sends.
+  @visibleForTesting
+  static Map<String, String> normalizeOpenedData(
     Map<String, String> rawData,
   ) {
     final data = Map<String, String>.from(rawData);

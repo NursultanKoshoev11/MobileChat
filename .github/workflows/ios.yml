@@ -263,11 +263,14 @@ jobs:
             *) echo "::error::Provisioning profile app identifier does not match $IOS_BUNDLE_ID: $APP_IDENTIFIER"; exit 1 ;;
           esac
           APS_ENV=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:aps-environment' "$DECODED_PROFILE" 2>/dev/null || true)
-          if [ -n "$APS_ENV" ]; then
-            echo "Provisioning profile includes Push Notifications (aps-environment=$APS_ENV)."
-          else
-            echo "::warning::Provisioning profile has no Push Notifications capability; iOS push stays disabled. Enable Push for the App ID and regenerate the profile."
+          # A profile without Push produces an app that cannot register with
+          # APNs at all: no notification ever arrives and nothing in the app
+          # says so. That must not reach TestFlight as a warning nobody reads.
+          if [ -z "$APS_ENV" ]; then
+            echo "::error::Provisioning profile has no Push Notifications capability, so this build could never receive a notification. Enable Push for the App ID, regenerate the profile and update IOS_PROVISIONING_PROFILE_BASE64."
+            exit 1
           fi
+          echo "Provisioning profile includes Push Notifications (aps-environment=$APS_ENV)."
           echo "IOS_APS_ENV=$APS_ENV" >> "$GITHUB_ENV"
           cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/$UUID.mobileprovision"
           echo "IOS_PROFILE_UUID=$UUID" >> "$GITHUB_ENV"
@@ -372,7 +375,10 @@ jobs:
             )
             echo "iOS Firebase config present: push notifications enabled in this build."
           else
-            echo "::warning::iOS Firebase secrets are not set; the app runs with push notifications disabled on iOS."
+            # Without these the app never initializes Firebase on iOS, so it
+            # never asks for a token and the server has nothing to push to.
+            echo "::error::iOS Firebase secrets are missing, so this build would ship with push notifications dead on iOS. Set IOS_FIREBASE_API_KEY, IOS_FIREBASE_APP_ID, FIREBASE_MESSAGING_SENDER_ID and FIREBASE_PROJECT_ID."
+            exit 1
           fi
           API_BASE_URL="${API_BASE_URL_INPUT:-https://koom.com.kg}"
           if ! [[ "$API_BASE_URL" =~ ^https://[^[:space:]]+$ ]]; then
@@ -389,6 +395,31 @@ jobs:
       - name: Verify privacy manifest is bundled
         if: steps.signing.outputs.ready == 'true'
         run: test -f build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app/PrivacyInfo.xcprivacy
+
+      # The push config is assembled during this job: `flutter create` writes a
+      # fresh Xcode project, and the entitlement is injected into it from the
+      # provisioning profile. Nothing checked that it survived into the app
+      # that ships, and an app signed without it cannot register with APNs at
+      # all - the notification never arrives and the app shows no error.
+      - name: Verify the signed app can receive push notifications
+        if: steps.signing.outputs.ready == 'true'
+        run: |
+          APP="build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app"
+          test -d "$APP"
+          codesign -d --entitlements :- "$APP" > "$RUNNER_TEMP/koom-entitlements.plist" 2>/dev/null || true
+          SIGNED_APS="$(tr -d '\0' < "$RUNNER_TEMP/koom-entitlements.plist" | tr '\n' ' ' \
+            | sed -n 's/.*<key>aps-environment<\/key> *<string>\([^<]*\)<\/string>.*/\1/p')"
+          if [ "$SIGNED_APS" != "$IOS_APS_ENV" ]; then
+            echo "::error::The signed app carries aps-environment='$SIGNED_APS' but the provisioning profile says '$IOS_APS_ENV'; this build cannot receive notifications."
+            exit 1
+          fi
+          # Needed for data-only pushes and for the handler that runs while the
+          # app is in the background.
+          if ! /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$APP/Info.plist" | grep -q remote-notification; then
+            echo "::error::The built app lost the remote-notification background mode from ios/Runner/Info.plist."
+            exit 1
+          fi
+          echo "Signed app: aps-environment=$SIGNED_APS, remote-notification background mode present."
 
       - name: Prepare IPA artifact
         if: steps.signing.outputs.ready == 'true'
